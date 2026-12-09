@@ -9,7 +9,8 @@
 
 ## 2. Dados armazenados localmente no PC do aluno
 - Banco SQLite local em diretório de dados do usuário (`globalStorageUri/data/rastro_cognitivo.db`) contendo apenas métricas locais e registro de consentimento.
-- Token de autenticação da turma (`extension_token`) armazenado exclusivamente no cofre criptografado do sistema operacional via `vscode.SecretStorage`.
+- Tokens de autenticação por turma conectada (`extension_token`) armazenados exclusivamente no cofre criptografado do sistema operacional via `vscode.SecretStorage` (isolados por sala).
+- Cache local de histórico somente leitura por sala em `globalState` contendo apenas metadados sanitizados (data/hora, categoria AST, veredito, nota e feedback curto — nunca código-fonte, áudio ou transcrição bruta).
 - Modelos de IA locais (`faster-whisper` e `Qwen2.5-Coder GGUF`) armazenados em `globalStorageUri/data/models/`.
 
 ## 3. Dados enviados à API Cloud (quando conectado a uma turma)
