@@ -1,0 +1,131 @@
+name: Release Rastro Cognitivo (Multi-OS Engine + VS Code Marketplace)
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Versão alvo (ex.: 2.0.0)"
+        required: false
+        default: "2.0.0"
+
+jobs:
+  build-engine:
+    name: Build & Smoke Test (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target: win32-x64
+            binary_path: dist/rastro-engine/rastro-engine.exe
+            archive_ext: zip
+          - os: ubuntu-22.04
+            target: linux-x64
+            binary_path: dist/rastro-engine/rastro-engine
+            archive_ext: tar.gz
+          - os: macos-latest
+            target: darwin-arm64
+            binary_path: dist/rastro-engine/rastro-engine
+            archive_ext: tar.gz
+          - os: macos-13
+            target: darwin-x64
+            binary_path: dist/rastro-engine/rastro-engine
+            archive_ext: tar.gz
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Resolver versão
+        id: ver
+        shell: bash
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            echo "version=${GITHUB_REF#refs/tags/v}" >> "$GITHUB_OUTPUT"
+          else
+            echo "version=${{ github.event.inputs.version || '2.0.0' }}" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Instalar libportaudio2 (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libportaudio2
+      - name: Instalar dependências de build + llama-cpp-python (CPU wheels)
+        shell: bash
+        run: |
+          python -m pip install --upgrade pip
+          pip install starlette uvicorn requests psutil platformdirs faster-whisper av pillow sounddevice pyinstaller
+          pip install --extra-index-url https://abetlen.github.io/llama-cpp-python/whl/cpu llama-cpp-python || echo "Fallback: build sem llama-cpp-python"
+      - name: Compilar rastro-engine (--onedir + SHA256)
+        run: python scripts/build_engine.py --target ${{ matrix.target }} --version ${{ steps.ver.outputs.version }}
+      - name: Smoke test do binário compilado (sem .venv)
+        run: python scripts/smoke_test_binary.py ${{ matrix.binary_path }}
+      - name: Upload artefato único (${{ matrix.target }})
+        uses: actions/upload-artifact@v4
+        with:
+          name: engine-${{ matrix.target }}
+          path: |
+            dist/rastro-engine-${{ steps.ver.outputs.version }}-${{ matrix.target }}.${{ matrix.archive_ext }}
+            dist/SHA256SUMS-${{ matrix.target }}.txt
+
+  package-and-release:
+    name: Inject SHA256, Package VSIX & Publish
+    runs-on: ubuntu-22.04
+    needs: build-engine
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Resolver versão e URL da Release
+        id: rel
+        shell: bash
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            VER="${GITHUB_REF#refs/tags/v}"
+          else
+            VER="${{ github.event.inputs.version || '2.0.0' }}"
+          fi
+          echo "version=${VER}" >> "$GITHUB_OUTPUT"
+          echo "base_url=https://github.com/${GITHUB_REPOSITORY}/releases/download/v${VER}" >> "$GITHUB_OUTPUT"
+      - name: Baixar binários e checksums
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+      - name: Consolidar SHA256SUMS.txt e injetar no engineManifest.json
+        shell: bash
+        run: |
+          cat release-assets/SHA256SUMS-*.txt > release-assets/SHA256SUMS.txt
+          python scripts/update_engine_manifest.py \
+            --version "${{ steps.rel.outputs.version }}" \
+            --release-base-url "${{ steps.rel.outputs.base_url }}" \
+            --checksums release-assets/SHA256SUMS.txt
+      - name: Rodar testes da extensão VS Code
+        working-directory: vscode-extension
+        run: npm run check && npm test
+      - name: Empacotar VSIX oficial com vsce (respeitando .vscodeignore)
+        working-directory: vscode-extension
+        run: npx -y @vscode/vsce package --out "../release-assets/rastro-cognitivo-${{ steps.rel.outputs.version }}.vsix"
+      - name: Publicar GitHub Release com binários, SHA256SUMS e VSIX
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            release-assets/rastro-engine-*.zip
+            release-assets/rastro-engine-*.tar.gz
+            release-assets/SHA256SUMS.txt
+            release-assets/rastro-cognitivo-*.vsix
+      - name: Publicar no VS Code Marketplace (ufrpe-taia)
+        if: startsWith(github.ref, 'refs/tags/v') && secrets.VSCE_PAT != ''
+        working-directory: vscode-extension
+        env:
+          VSCE_PAT: ${{ secrets.VSCE_PAT }}
+        run: npx -y @vscode/vsce publish --packagePath "../release-assets/rastro-cognitivo-${{ steps.rel.outputs.version }}.vsix" --pat "$VSCE_PAT"

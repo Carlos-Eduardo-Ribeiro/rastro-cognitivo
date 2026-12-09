@@ -1,0 +1,146 @@
+{
+  "name": "rastro-cognitivo",
+  "displayName": "Rastro Cognitivo (Edge AI Edition)",
+  "description": "Auditoria não-intrusiva de autoria cognitiva na IDE via AST + Voz local (Whisper + Qwen2.5-Coder GGUF) com turmas estilo Google Classroom e LGPD by Design.",
+  "version": "2.0.0",
+  "publisher": "ufrpe-taia",
+  "license": "MIT",
+  "icon": "media/rastro_cognitivo_logo.png",
+  "keywords": [
+    "education",
+    "edge-ai",
+    "ast",
+    "whisper",
+    "classroom"
+  ],
+  "galleryBanner": {
+    "color": "#0d1117",
+    "theme": "dark"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Carlos-Eduardo-Ribeiro/rastro-cognitivo.git"
+  },
+  "homepage": "https://rastro-cognitivo-web-production.up.railway.app",
+  "bugs": {
+    "url": "https://github.com/Carlos-Eduardo-Ribeiro/rastro-cognitivo/issues"
+  },
+  "qna": "marketplace",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Education",
+    "Linters",
+    "Other"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "main": "./extension.js",
+  "scripts": {
+    "test": "node --test tests/extension.test.js",
+    "check": "node --check extension.js && node --check src/backendClient.js && node --check src/cloudClient.js && node --check src/engineManager.js && node --check src/webviewHtml.js"
+  },
+  "contributes": {
+    "commands": [
+      {
+        "command": "rastroCognitivo.auditCurrentFile",
+        "title": "Rastro Cognitivo: Auditar Mudança Estrutural (AST)"
+      },
+      {
+        "command": "rastroCognitivo.openVoicePanel",
+        "title": "Rastro Cognitivo: Abrir Painel de Justificativa por Voz"
+      },
+      {
+        "command": "rastroCognitivo.configureClassroom",
+        "title": "Rastro Cognitivo: Conectar à Turma (Código do Professor)"
+      },
+      {
+        "command": "rastroCognitivo.syncPendingEvents",
+        "title": "Rastro Cognitivo: Sincronizar Fila Offline com a Nuvem"
+      },
+      {
+        "command": "rastroCognitivo.restartEngine",
+        "title": "Rastro Cognitivo: Iniciar ou Reparar Motor Local"
+      },
+      {
+        "command": "rastroCognitivo.showStudentReport",
+        "title": "Rastro Cognitivo: Ver Estatísticas do Aluno"
+      }
+    ],
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "rastroCognitivoSidebar",
+          "title": "Rastro Cognitivo",
+          "icon": "media/activity-icon.svg"
+        }
+      ]
+    },
+    "views": {
+      "rastroCognitivoSidebar": [
+        {
+          "type": "webview",
+          "id": "rastroCognitivo.voiceView",
+          "name": "Turma & Auditoria por Voz"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "Rastro Cognitivo",
+      "properties": {
+        "rastroCognitivo.cloudUrl": {
+          "type": "string",
+          "default": "https://rastro-cognitivo-web-production.up.railway.app",
+          "description": "URL HTTPS do Portal & API Cloud do Rastro Cognitivo."
+        },
+        "rastroCognitivo.backendUrl": {
+          "type": "string",
+          "default": "http://127.0.0.1:8765",
+          "description": "URL do motor local Edge AI (usada quando um motor já está rodando manualmente)."
+        },
+        "rastroCognitivo.autoStartEngine": {
+          "type": "boolean",
+          "default": true,
+          "description": "Inicia automaticamente o motor Edge AI local em segundo plano ao abrir o VS Code."
+        },
+        "rastroCognitivo.autoDownloadEngine": {
+          "type": "boolean",
+          "default": true,
+          "description": "Baixa automaticamente o executável standalone rastro-engine da Release oficial na primeira execução (sem exigir Python)."
+        },
+        "rastroCognitivo.autoDownloadGguf": {
+          "type": "boolean",
+          "default": true,
+          "description": "Baixa automaticamente o modelo Qwen2.5-Coder GGUF compatível com o hardware para inferência offline via llama.cpp."
+        },
+        "rastroCognitivo.engineReleaseBaseUrl": {
+          "type": "string",
+          "default": "",
+          "description": "URL base opcional para download do rastro-engine (padrão: Release oficial do GitHub definida no manifesto)."
+        },
+        "rastroCognitivo.engineBinaryPath": {
+          "type": "string",
+          "default": "",
+          "description": "Caminho manual opcional para um executável standalone rastro-engine(.exe)."
+        },
+        "rastroCognitivo.studentId": {
+          "type": "string",
+          "default": "estudante_local",
+          "description": "Identificador local de fallback quando usado fora de uma turma online."
+        },
+        "rastroCognitivo.autoPromptOnSave": {
+          "type": "boolean",
+          "default": true,
+          "description": "Emitir alerta não-intrusivo ao salvar mudanças estruturais vitais na AST."
+        },
+        "rastroCognitivo.minPasteLines": {
+          "type": "number",
+          "default": 10,
+          "description": "Número mínimo de linhas inseridas em bloco para acionar auditoria AST."
+        }
+      }
+    }
+  }
+}
