@@ -4,32 +4,69 @@ Extensão oficial do Visual Studio Code para **auditoria não-intrusiva de autor
 
 ---
 
-## Como funciona (Setup em 1 minuto — sem precisar instalar Python)
+## 1. Como baixar e instalar a extensão
 
-1. **Instale a extensão** pelo VS Code Marketplace (`ufrpe-taia.rastro-cognitivo`).
-2. **Preparo automático do motor local:** na primeira abertura, a extensão baixa automaticamente o motor standalone `rastro-engine` (verificado por SHA-256) e prepara os modelos locais de voz (`faster-whisper`) e avaliação (`Qwen2.5-Coder GGUF` via `llama.cpp` adaptado ao seu hardware). Após esse primeiro preparo, toda a análise roda **offline** no seu computador.
-3. **Conecte-se a uma ou mais turmas:** clique no ícone do **Rastro Cognitivo** na barra lateral esquerda, preencha **Nome**, **E-mail**, o **Código da Turma** (ex.: `RC-7K9M-42`) e aceite o **TCLE**. Você pode conectar **várias salas simultaneamente** (`+ Nova Sala`) e alternar entre elas em 1 clique (ou via Command Palette: `Rastro Cognitivo: Trocar Sala Ativa`) sem precisar redigitar códigos.
-4. **Programe normalmente:** ao salvar (`Ctrl+S`) ou colar blocos estruturais relevantes, a extensão emite um alerta **não-intrusivo** (sem travar a IDE). Você pode explicar a decisão técnica por voz em 10–30 segundos (processado em segundo plano) ou ignorar o alerta (registrado como evasão para acompanhamento pedagógico).
-5. **Acompanhe seu histórico na própria IDE:** consulte todas as justificativas aprovadas, barradas e evasões da sala ativa diretamente na barra lateral (com filtros por status). Por integridade pedagógica, o histórico é **somente leitura** — apenas o **alerta atual pendente** pode ser justificado.
+Não é necessário instalar Python, Git, Node.js ou Ollama manualmente.
+
+- **Pelo VS Code (recomendado):**
+  1. Abra o **Visual Studio Code** e clique em **Extensões** (`Ctrl+Shift+X`).
+  2. Pesquise por **`Rastro Cognitivo`** ou **`ufrpe-taia.rastro-cognitivo`**.
+  3. Clique em **Install (Instalar)**.
+- **Pelo terminal (opcional):**
+  ```bash
+  code --install-extension ufrpe-taia.rastro-cognitivo
+  ```
+- **Instalação offline via `.vsix` (alternativa):**
+  1. Baixe o arquivo `.vsix` na página de [Releases do GitHub](https://github.com/Carlos-Eduardo-Ribeiro/rastro-cognitivo/releases).
+  2. No VS Code, abra **Extensões** → menu `...` (canto superior direito) → **Install from VSIX...** e selecione o arquivo baixado.
+
+Na primeira abertura após instalar, a extensão baixa automaticamente o motor standalone `rastro-engine` (verificado por SHA-256) e os modelos locais de voz (`faster-whisper`) e avaliação (`Qwen2.5-Coder GGUF` via `llama.cpp`). Após esse preparo inicial, toda a análise funciona **offline** na sua máquina.
 
 ---
 
-## Portal Web (Professor & Aluno)
+## 2. Como acessar o Portal Web e criar sua conta
 
-Acesse **[rastro-cognitivo-web-production.up.railway.app](https://rastro-cognitivo-web-production.up.railway.app)**:
-- **Professores:** criam e arquivam turmas (soft delete conceitual preservando o histórico no banco), geram códigos de convite, exploram o **Grafo Interativo de Conhecimento** (*Alunos ↔ Categorias AST ↔ Lacunas*), Radar 4D da rubrica, evolução temporal, filtros de risco, detalhamento por aluno e exportação CSV.
-- **Alunos:** visualizam sua evolução individual nas 4 dimensões da rubrica, grafo pessoal de lacunas, tendência diária, histórico completo e alternância de tema Claro/Escuro.
+Acesse o portal pelo navegador em **[https://rastro-cognitivo-web-production.up.railway.app](https://rastro-cognitivo-web-production.up.railway.app)**.
+
+### Para Professores
+1. Acesse o portal e clique na aba **Criar Conta**.
+2. Selecione o perfil **Professor**, informe **Nome**, **E-mail** e crie uma **Senha**.
+3. No painel do professor, clique em **Nova Turma**, defina o nome e a disciplina.
+4. Copie o **Código da Turma** gerado automaticamente (ex.: `RC-7K9M-42`) e compartilhe com seus alunos.
+5. Acompanhe em tempo real o **Grafo Interativo de Conhecimento** (*Alunos ↔ Categorias AST ↔ Lacunas*), **Radar 4D** da rubrica, **Evolução Temporal**, busca/filtros de risco, detalhamento individual de cada aluno, exportação em **CSV** e arquivamento conceitual de turmas encerradas (mantendo os dados preservados no banco).
+
+### Para Alunos
+Você pode criar sua conta **pelo site** ou **diretamente pela extensão**:
+- **Pelo Portal Web:**
+  1. Acesse **[rastro-cognitivo-web-production.up.railway.app](https://rastro-cognitivo-web-production.up.railway.app)** e clique em **Criar Conta**.
+  2. Selecione o perfil **Aluno**, preencha **Nome**, **E-mail** e **Senha**.
+  3. No painel do aluno, insira o **Código da Turma** fornecido pelo professor e aceite o **TCLE** para visualizar suas estatísticas, Radar 4D, grafo pessoal de lacunas e histórico.
+- **Pela Extensão no VS Code:**
+  1. Clique no ícone do **Rastro Cognitivo** na barra lateral esquerda do VS Code.
+  2. Preencha **Nome**, **E-mail**, o **Código da Turma** (ex.: `RC-7K9M-42`), uma **Senha** (para também acessar o Portal Web com a mesma conta) e marque o aceite do **TCLE**.
+  3. Clique em **Conectar à Turma**.
 
 ---
 
-## Compatibilidade de Sistemas Operacionais
+## 3. Como usar no dia a dia (Multi-Salas + Histórico)
+
+1. **Múltiplas salas conectadas sem redigitar código:** clique em **`+ Nova Sala`** para entrar em outras disciplinas mantendo as anteriores salvas. Para alternar entre turmas, use o seletor/botões no painel lateral ou o comando `Rastro Cognitivo: Trocar Sala Ativa (Salas Conectadas)` na Command Palette (`Ctrl+Shift+P`).
+2. **Auditoria não-intrusiva ao programar:** ao salvar (`Ctrl+S`) ou colar blocos estruturais relevantes, a extensão emite um alerta sem travar o editor. Você pode:
+   - **Gravar Explicação por Voz** (10–30 segundos, processado em segundo plano em RAM);
+   - **Enviar Texto** (alternativa caso esteja sem microfone); ou
+   - **Ignorar Alerta** (registrado como evasão para acompanhamento pedagógico).
+3. **Histórico da Sala (Somente Leitura):** acompanhe todas as justificativas aprovadas, barradas e evasões da sala ativa diretamente na barra lateral, com filtros (`Todos`, `Passar`, `Barrar`, `Evasão`). Por integridade pedagógica, o histórico é **somente leitura** — apenas o **alerta atual pendente** pode ser justificado.
+
+---
+
+## 4. Compatibilidade de Sistemas Operacionais
 
 - **Suporte oficial:** **Windows x64** (captura de microfone nativa `winmm.dll`) e **Linux x64** (`ubuntu-22.04`+ / PortAudio / ALSA).
 - **macOS (Apple Silicon `arm64` e Intel `x64`):** binários disponibilizados nas Releases oficiais; como ainda não possuem notarização Apple Developer ID, o macOS pode exibir aviso do Gatekeeper na primeira execução (autorize em *Ajustes do Sistema → Privacidade e Segurança* e garanta permissão de microfone ao VS Code).
 
 ---
 
-## Privacidade e LGPD by Design
+## 5. Privacidade e LGPD by Design
 
 Leia a política completa em [PRIVACY.md](./PRIVACY.md). Em resumo:
 - **Áudio da voz:** capturado exclusivamente em memória RAM e zerado imediatamente após a transcrição local.
