@@ -76,6 +76,7 @@ jobs:
     needs: build-engine
     permissions:
       contents: write
+      id-token: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -124,8 +125,6 @@ jobs:
             release-assets/SHA256SUMS.txt
             release-assets/rastro-cognitivo-*.vsix
       - name: Publicar no VS Code Marketplace (ufrpe-taia)
-        if: startsWith(github.ref, 'refs/tags/v') && secrets.VSCE_PAT != ''
+        if: startsWith(github.ref, 'refs/tags/v')
         working-directory: vscode-extension
-        env:
-          VSCE_PAT: ${{ secrets.VSCE_PAT }}
-        run: npx -y @vscode/vsce publish --packagePath "../release-assets/rastro-cognitivo-${{ steps.rel.outputs.version }}.vsix" --pat "$VSCE_PAT"
+        run: npx -y @vscode/vsce@latest publish --packagePath "../release-assets/rastro-cognitivo-${{ steps.rel.outputs.version }}.vsix" --oidc
