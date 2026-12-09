@@ -8,6 +8,14 @@ const { buildVoiceWebviewHtml } = require("./src/webviewHtml");
 
 const SECRET_TOKEN_KEY = "rastroCognitivo.extensionToken";
 const STATE_ENROLLMENT_KEY = "rastroCognitivo.enrollmentProfile";
+const STATE_ENROLLMENTS_KEY = "rastroCognitivo.enrollmentsList";
+const STATE_ACTIVE_CLASS_KEY = "rastroCognitivo.activeClassId";
+const STATE_HISTORY_KEY = "rastroCognitivo.localHistoryByClass";
+const MAX_LOCAL_HISTORY_PER_CLASS = 60;
+
+function tokenKeyForClass(classId) {
+  return `${SECRET_TOKEN_KEY}.${classId}`;
+}
 
 function createInMemoryStateStore() {
   const map = new Map();
@@ -51,6 +59,7 @@ class RastroCognitivoController {
     this.lastResult = null;
     this.studentStats = null;
     this.showEnrollForm = false;
+    this.historyFilter = "all";
     this.isRecording = false;
     this.webviewView = null;
     this.statusBarItem = null;
@@ -117,8 +126,64 @@ class RastroCognitivoController {
     return runner(() => {});
   }
 
+  getEnrollments() {
+    const raw = this.globalState.get(STATE_ENROLLMENTS_KEY, null);
+    if (Array.isArray(raw) && raw.length > 0) {
+      return [...raw];
+    }
+    const legacy = this.globalState.get(STATE_ENROLLMENT_KEY, null);
+    if (legacy && legacy.classId) {
+      return [legacy];
+    }
+    return [];
+  }
+
+  getActiveClassId() {
+    const rooms = this.getEnrollments();
+    if (rooms.length === 0) {
+      return null;
+    }
+    const storedActive = this.globalState.get(STATE_ACTIVE_CLASS_KEY, null);
+    if (storedActive && rooms.some((r) => r.classId === storedActive)) {
+      return storedActive;
+    }
+    return rooms[0].classId;
+  }
+
   getEnrollment() {
-    return this.globalState.get(STATE_ENROLLMENT_KEY, null);
+    const rooms = this.getEnrollments();
+    if (rooms.length === 0) {
+      return this.globalState.get(STATE_ENROLLMENT_KEY, null);
+    }
+    const activeId = this.getActiveClassId();
+    return rooms.find((r) => r.classId === activeId) || rooms[0];
+  }
+
+  async _getTokenForClass(classId = null) {
+    const targetId = classId || this.getActiveClassId();
+    if (targetId) {
+      const scoped = await this.secrets.get(tokenKeyForClass(targetId));
+      if (scoped) {
+        return scoped;
+      }
+    }
+    const active = this.getEnrollment();
+    if (!targetId || (active && active.classId === targetId)) {
+      return this.secrets.get(SECRET_TOKEN_KEY);
+    }
+    return null;
+  }
+
+  _updateStatusBarForActiveRoom() {
+    if (!this.statusBarItem) return;
+    const enrollment = this.getEnrollment();
+    const totalRooms = this.getEnrollments().length;
+    if (enrollment) {
+      const multiSuffix = totalRooms > 1 ? ` · ${totalRooms} salas` : "";
+      this.statusBarItem.text = `$(hubot) Rastro Cognitivo (${enrollment.joinCode}${multiSuffix})`;
+    } else {
+      this.statusBarItem.text = "$(hubot) Rastro Cognitivo: Conectar Turma";
+    }
   }
 
   _activeStudentIdentifier() {
@@ -134,16 +199,103 @@ class RastroCognitivoController {
       this.vscode.StatusBarAlignment.Right,
       100
     );
-    const enrollment = this.getEnrollment();
-    this.statusBarItem.text = enrollment
-      ? `$(hubot) Rastro Cognitivo (${enrollment.joinCode})`
-      : "$(hubot) Rastro Cognitivo: Conectar Turma";
+    this._updateStatusBarForActiveRoom();
     this.statusBarItem.command = "rastroCognitivo.openVoicePanel";
     this.statusBarItem.show();
     context.subscriptions.push(this.statusBarItem);
   }
 
-  // --- Fase 2: Onboarding Google Classroom + Fila Offline -> Nuvem Railway ---
+  // --- Histórico Local + Nuvem (Somente Leitura — apenas pendingAlert pode ser justificado) ---
+
+  _historyBucketKey(classId = null) {
+    return classId || this.getActiveClassId() || "__local__";
+  }
+
+  _getLocalHistory(classId = null) {
+    const all = this.globalState.get(STATE_HISTORY_KEY, {});
+    if (!all || typeof all !== "object") return [];
+    const list = all[this._historyBucketKey(classId)];
+    return Array.isArray(list) ? [...list] : [];
+  }
+
+  async _appendLocalHistory(classId, entry) {
+    const key = this._historyBucketKey(classId);
+    const raw = this.globalState.get(STATE_HISTORY_KEY, {});
+    const all = raw && typeof raw === "object" ? { ...raw } : {};
+    const prev = Array.isArray(all[key]) ? [...all[key]] : [];
+
+    // Armazena apenas metadados sanitizados (LGPD: nunca código-fonte, áudio ou transcrição crua)
+    const sanitized = {
+      id: entry.id || `hist-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`,
+      timestamp: entry.timestamp || new Date().toISOString(),
+      event_type: entry.event_type || "evaluated",
+      language: entry.language || "unknown",
+      structural_category: entry.structural_category || "unknown",
+      verdict: entry.verdict || "Barrar",
+      score_overall:
+        entry.score_overall === null || entry.score_overall === undefined
+          ? null
+          : Number(entry.score_overall),
+      reason_code: entry.reason_code || "",
+      feedback: entry.feedback ? String(entry.feedback).slice(0, 280) : "",
+      read_only: true,
+    };
+
+    const next = [sanitized, ...prev].slice(0, MAX_LOCAL_HISTORY_PER_CLASS);
+    all[key] = next;
+    await this.globalState.update(STATE_HISTORY_KEY, all);
+    return sanitized;
+  }
+
+  getCombinedHistory(classId = null) {
+    const targetId = classId || this.getActiveClassId();
+    const localItems = this._getLocalHistory(targetId);
+    const cloudTimeline =
+      this.studentStats && Array.isArray(this.studentStats.timeline)
+        ? this.studentStats.timeline
+        : [];
+
+    const merged = [];
+    const seen = new Set();
+
+    const pushUnique = (item, source) => {
+      const verdict = item.verdict || (item.event_type === "evasion" ? "Evasao" : "Barrar");
+      const ts = item.timestamp || "";
+      const dedupeKey =
+        item.client_event_id ||
+        `${String(ts).slice(0, 19)}|${item.event_type || ""}|${item.structural_category || ""}|${verdict}`;
+      if (seen.has(dedupeKey)) return;
+      seen.add(dedupeKey);
+      merged.push({
+        id: item.id || dedupeKey,
+        timestamp: ts,
+        event_type: item.event_type || (verdict === "Evasao" ? "evasion" : "evaluated"),
+        language: item.language || "unknown",
+        structural_category: item.structural_category || "unknown",
+        verdict,
+        score_overall:
+          item.score_overall === null || item.score_overall === undefined
+            ? null
+            : Number(item.score_overall),
+        reason_code: item.reason_code || "",
+        feedback: item.feedback || "",
+        source,
+        read_only: true,
+      });
+    };
+
+    for (const item of localItems) {
+      pushUnique(item, "local");
+    }
+    for (const item of cloudTimeline) {
+      pushUnique(item, "cloud");
+    }
+
+    merged.sort((a, b) => String(b.timestamp || "").localeCompare(String(a.timestamp || "")));
+    return merged;
+  }
+
+  // --- Fase 2 & v2.1: Multi-Salas Google Classroom + Fila Offline -> Nuvem Railway ---
 
   async enrollInClassroom({ name, email, joinCode, tcleAccepted, password = null }) {
     const res = await this.cloudClient.enroll({
@@ -166,35 +318,118 @@ class RastroCognitivoController {
       enrolledAt: new Date().toISOString(),
     };
 
-    await this.secrets.store(SECRET_TOKEN_KEY, res.extension_token);
-    await this.globalState.update(STATE_ENROLLMENT_KEY, profile);
-    this.showEnrollForm = false;
+    // Mantém todas as salas conectadas anteriormente sem precisar redigitar códigos
+    const existing = this.getEnrollments().filter((r) => r.classId !== profile.classId);
+    const updatedList = [profile, ...existing];
 
-    if (this.statusBarItem) {
-      this.statusBarItem.text = `$(hubot) Rastro Cognitivo (${profile.joinCode})`;
-    }
+    await this.secrets.store(tokenKeyForClass(profile.classId), res.extension_token);
+    await this.secrets.store(SECRET_TOKEN_KEY, res.extension_token);
+    await this.globalState.update(STATE_ENROLLMENTS_KEY, updatedList);
+    await this.globalState.update(STATE_ACTIVE_CLASS_KEY, profile.classId);
+    await this.globalState.update(STATE_ENROLLMENT_KEY, profile);
+
+    this.showEnrollForm = false;
+    this.studentStats = null;
+    this.historyFilter = "all";
+
+    this._updateStatusBarForActiveRoom();
     this.vscode.window.showInformationMessage(
       `Rastro Cognitivo conectado à turma "${profile.className}" (${profile.joinCode})!`
     );
 
-    // Drena qualquer evento local acumulado antes do onboarding
-    await this.flushSyncQueue({ silent: true });
+    // Drena qualquer evento local acumulado para esta turma
+    await this.flushSyncQueue({ silent: true, classId: profile.classId });
     this._refreshWebview();
     return profile;
   }
 
-  async _enqueueAndSyncCloudEvent(cloudEvent) {
-    await this.syncQueue.enqueue(cloudEvent);
-    return this.flushSyncQueue({ silent: true });
+  async switchActiveClassroom(classId) {
+    const rooms = this.getEnrollments();
+    const target = rooms.find((r) => r.classId === classId);
+    if (!target) {
+      throw new Error("Sala selecionada não encontrada entre as turmas conectadas.");
+    }
+
+    await this.globalState.update(STATE_ACTIVE_CLASS_KEY, target.classId);
+    await this.globalState.update(STATE_ENROLLMENT_KEY, target);
+
+    const token = await this._getTokenForClass(target.classId);
+    if (token) {
+      await this.secrets.store(SECRET_TOKEN_KEY, token);
+    }
+
+    this.showEnrollForm = false;
+    this.studentStats = null;
+    this.lastResult = null;
+    this.historyFilter = "all";
+
+    this._updateStatusBarForActiveRoom();
+    this.vscode.window.showInformationMessage(
+      `Rastro Cognitivo: sala ativa alterada para "${target.className}" (${target.joinCode}).`
+    );
+
+    await this.flushSyncQueue({ silent: true, classId: target.classId });
+    await this.refreshStudentStatsFromCloud().catch(() => {});
+    this._refreshWebview();
+    return target;
   }
 
-  async flushSyncQueue({ silent = false } = {}) {
-    const token = await this.secrets.get(SECRET_TOKEN_KEY);
+  async disconnectClassroom(classId) {
+    const targetId = classId || this.getActiveClassId();
+    if (!targetId) return null;
+
+    const rooms = this.getEnrollments();
+    const removed = rooms.find((r) => r.classId === targetId) || null;
+    const remaining = rooms.filter((r) => r.classId !== targetId);
+
+    await this.secrets.delete(tokenKeyForClass(targetId));
+    await this.globalState.update(STATE_ENROLLMENTS_KEY, remaining);
+
+    if (remaining.length > 0) {
+      const nextActive =
+        this.getActiveClassId() === targetId
+          ? remaining[0]
+          : remaining.find((r) => r.classId === this.getActiveClassId()) || remaining[0];
+      await this.globalState.update(STATE_ACTIVE_CLASS_KEY, nextActive.classId);
+      await this.globalState.update(STATE_ENROLLMENT_KEY, nextActive);
+      const nextToken = await this._getTokenForClass(nextActive.classId);
+      if (nextToken) {
+        await this.secrets.store(SECRET_TOKEN_KEY, nextToken);
+      }
+    } else {
+      await this.secrets.delete(SECRET_TOKEN_KEY);
+      await this.globalState.update(STATE_ACTIVE_CLASS_KEY, null);
+      await this.globalState.update(STATE_ENROLLMENT_KEY, null);
+    }
+
+    this.studentStats = null;
+    this.lastResult = null;
+    this.showEnrollForm = remaining.length === 0;
+    this._updateStatusBarForActiveRoom();
+    if (removed) {
+      this.vscode.window.showInformationMessage(
+        `Rastro Cognitivo: sala "${removed.className}" (${removed.joinCode}) desconectada deste dispositivo.`
+      );
+    }
+    this._refreshWebview();
+    return removed;
+  }
+
+  async _enqueueAndSyncCloudEvent(cloudEvent) {
+    const activeClassId = this.getActiveClassId();
+    const queued = await this.syncQueue.enqueue(cloudEvent, activeClassId);
+    const syncRes = await this.flushSyncQueue({ silent: true, classId: activeClassId });
+    return { queued, syncRes };
+  }
+
+  async flushSyncQueue({ silent = false, classId = null } = {}) {
+    const targetClassId = classId || this.getActiveClassId();
+    const token = await this._getTokenForClass(targetClassId);
     if (!token) {
-      return { flushed: 0, remaining: this.syncQueue.count(), skipped: true };
+      return { flushed: 0, remaining: this.syncQueue.count(targetClassId), skipped: true };
     }
     try {
-      const result = await this.syncQueue.flush(this.cloudClient, token);
+      const result = await this.syncQueue.flush(this.cloudClient, token, targetClassId);
       if (!silent && result.flushed > 0) {
         this.vscode.window.showInformationMessage(
           `Rastro Cognitivo: ${result.flushed} evento(s) sincronizado(s) com a turma na nuvem.`
@@ -210,14 +445,15 @@ class RastroCognitivoController {
         );
       }
       this._refreshWebview();
-      return { flushed: 0, remaining: this.syncQueue.count(), error: err.message };
+      return { flushed: 0, remaining: this.syncQueue.count(targetClassId), error: err.message };
     }
   }
 
   async refreshStudentStatsFromCloud() {
-    const token = await this.secrets.get(SECRET_TOKEN_KEY);
+    const activeClassId = this.getActiveClassId();
+    const token = await this._getTokenForClass(activeClassId);
     if (token) {
-      const stats = await this.cloudClient.getStudentStats(token);
+      const stats = await this.cloudClient.getStudentStats(token, activeClassId);
       this.studentStats = stats;
       this._refreshWebview();
       return stats;
@@ -297,7 +533,7 @@ class RastroCognitivoController {
     });
 
     // Sincroniza evento de evasão (sem código-fonte) com a turma na nuvem
-    await this._enqueueAndSyncCloudEvent({
+    const { queued } = await this._enqueueAndSyncCloudEvent({
       event_type: "evasion",
       language: analysis.language || "unknown",
       structural_category: analysis.primary_category || "unknown",
@@ -315,6 +551,18 @@ class RastroCognitivoController {
       latency_total_s: 0,
       hardware_tier: "edge",
       engine_used: "rule_evasion_tracker",
+    });
+
+    await this._appendLocalHistory(this.getActiveClassId(), {
+      id: queued.client_event_id,
+      timestamp: queued.timestamp,
+      event_type: "evasion",
+      language: analysis.language || "unknown",
+      structural_category: analysis.primary_category || "unknown",
+      verdict: "Evasao",
+      score_overall: 0,
+      reason_code: "ALERT_IGNORED",
+      feedback: "Alerta ignorado (evasão registrada).",
     });
 
     if (this.statusBarItem) {
@@ -411,7 +659,7 @@ class RastroCognitivoController {
 
       // Envia APENAS métricas sanitizadas para o Railway (sem código, sem áudio, sem transcrição!)
       const scores = ev.scores || {};
-      await this._enqueueAndSyncCloudEvent({
+      const { queued } = await this._enqueueAndSyncCloudEvent({
         event_type: "evaluated",
         language: (alertSnapshot && alertSnapshot.language) || "unknown",
         structural_category: (alertSnapshot && alertSnapshot.primary_category) || "unknown",
@@ -429,6 +677,18 @@ class RastroCognitivoController {
         latency_total_s: Number(completed.latency_total_s || 0),
         hardware_tier: "edge",
         engine_used: ev.engine_used || "local",
+      });
+
+      await this._appendLocalHistory(this.getActiveClassId(), {
+        id: queued.client_event_id,
+        timestamp: queued.timestamp,
+        event_type: "evaluated",
+        language: (alertSnapshot && alertSnapshot.language) || "unknown",
+        structural_category: (alertSnapshot && alertSnapshot.primary_category) || "unknown",
+        verdict,
+        score_overall: Number(ev.overall_score || 0),
+        reason_code: ev.reason_code || "OK",
+        feedback: ev.feedback || "",
       });
 
       if (this.statusBarItem) {
@@ -486,6 +746,14 @@ class RastroCognitivoController {
       try {
         if (msg.command === "enrollClassroom") {
           await this.enrollInClassroom(msg);
+        } else if (msg.command === "switchClassroom") {
+          await this.switchActiveClassroom(msg.classId);
+        } else if (msg.command === "disconnectClassroom") {
+          await this.disconnectClassroom(msg.classId);
+        } else if (msg.command === "setHistoryFilter") {
+          const allowed = new Set(["all", "Passar", "Barrar", "Evasao"]);
+          this.historyFilter = allowed.has(msg.filter) ? msg.filter : "all";
+          this._refreshWebview();
         } else if (msg.command === "openEnrollForm") {
           this.showEnrollForm = true;
           this._refreshWebview();
@@ -529,13 +797,19 @@ class RastroCognitivoController {
       );
       logoUri = this.webviewView.webview.asWebviewUri(fileUri).toString();
     }
+    const activeEnrollment = this.getEnrollment();
+    const activeClassId = this.getActiveClassId();
     this.webviewView.webview.html = buildVoiceWebviewHtml({
       logoUri,
       pendingAlert: this.pendingAlert,
       lastResult: this.lastResult,
-      enrollment: this.getEnrollment(),
-      pendingSyncCount: this.syncQueue.count(),
+      enrollment: activeEnrollment,
+      enrollments: this.getEnrollments(),
+      activeClassId,
+      pendingSyncCount: this.syncQueue.count(activeClassId),
       studentStats: this.studentStats,
+      historyItems: this.getCombinedHistory(activeClassId),
+      historyFilter: this.historyFilter,
       showEnrollForm: this.showEnrollForm,
     });
   }
@@ -572,6 +846,9 @@ function activate(context) {
     })
     .catch(() => {});
   controller.flushSyncQueue({ silent: true }).catch(() => {});
+  if (controller.getEnrollment()) {
+    controller.refreshStudentStatsFromCloud().catch(() => {});
+  }
 
   context.subscriptions.push(
     vscode.workspace.onDidOpenTextDocument((doc) => controller.rememberDocument(doc)),
@@ -601,6 +878,38 @@ function activate(context) {
       controller.showEnrollForm = true;
       controller._refreshWebview();
       await vscode.commands.executeCommand("workbench.view.extension.rastroCognitivoSidebar");
+    }),
+    vscode.commands.registerCommand("rastroCognitivo.switchClassroom", async () => {
+      const rooms = controller.getEnrollments();
+      if (rooms.length === 0) {
+        controller.showEnrollForm = true;
+        controller._refreshWebview();
+        await vscode.commands.executeCommand("workbench.view.extension.rastroCognitivoSidebar");
+        return;
+      }
+      const activeId = controller.getActiveClassId();
+      const picks = rooms.map((r) => ({
+        label: r.className,
+        description: `${r.joinCode}${r.classId === activeId ? " (ativa)" : ""}`,
+        detail: `${r.discipline || "Turma"} · ${r.studentEmail}`,
+        classId: r.classId,
+      }));
+      picks.push({
+        label: "$(plus) Conectar nova sala...",
+        description: "Adicionar código de outra turma",
+        classId: "__add__",
+      });
+      const chosen = await vscode.window.showQuickPick(picks, {
+        placeHolder: "Selecione a sala ativa (sem precisar digitar o código novamente)",
+      });
+      if (!chosen) return;
+      if (chosen.classId === "__add__") {
+        controller.showEnrollForm = true;
+        controller._refreshWebview();
+        await vscode.commands.executeCommand("workbench.view.extension.rastroCognitivoSidebar");
+        return;
+      }
+      await controller.switchActiveClassroom(chosen.classId);
     }),
     vscode.commands.registerCommand("rastroCognitivo.syncPendingEvents", async () => {
       await controller.flushSyncQueue({ silent: false });
@@ -632,4 +941,10 @@ function deactivate() {
   activeController = null;
 }
 
-module.exports = { activate, deactivate, RastroCognitivoController, SECRET_TOKEN_KEY };
+module.exports = {
+  activate,
+  deactivate,
+  RastroCognitivoController,
+  SECRET_TOKEN_KEY,
+  tokenKeyForClass,
+};

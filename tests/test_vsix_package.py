@@ -64,7 +64,7 @@ class TestVSIXPackage(unittest.TestCase):
             pkg = json.loads(zf.read("extension/package.json").decode("utf-8"))
             self.assertEqual(pkg["name"], "rastro-cognitivo")
             self.assertEqual(pkg["publisher"], "ufrpe-taia")
-            self.assertEqual(pkg["version"], "2.0.0")
+            self.assertEqual(pkg["version"], "2.1.0")
             # Limite oficial do VS Code Marketplace: máximo 5 keywords
             self.assertLessEqual(len(pkg.get("keywords", [])), 5)
 

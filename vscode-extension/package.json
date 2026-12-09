@@ -2,7 +2,7 @@
   "name": "rastro-cognitivo",
   "displayName": "Rastro Cognitivo (Edge AI Edition)",
   "description": "Auditoria não-intrusiva de autoria cognitiva na IDE via AST + Voz local (Whisper + Qwen2.5-Coder GGUF) com turmas estilo Google Classroom e LGPD by Design.",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "publisher": "ufrpe-taia",
   "license": "MIT",
   "icon": "media/rastro_cognitivo_logo.png",
@@ -55,6 +55,10 @@
       {
         "command": "rastroCognitivo.configureClassroom",
         "title": "Rastro Cognitivo: Conectar à Turma (Código do Professor)"
+      },
+      {
+        "command": "rastroCognitivo.switchClassroom",
+        "title": "Rastro Cognitivo: Trocar Sala Ativa (Salas Conectadas)"
       },
       {
         "command": "rastroCognitivo.syncPendingEvents",

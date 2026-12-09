@@ -104,11 +104,12 @@ class CloudClient {
     });
   }
 
-  async getStudentStats(extensionToken) {
+  async getStudentStats(extensionToken, classId = null) {
     if (!extensionToken) {
       throw new Error("Token da extensão ausente.");
     }
-    return this._request("/api/v1/student/me/stats", {
+    const qs = classId ? `?class_id=${encodeURIComponent(String(classId))}` : "";
+    return this._request(`/api/v1/student/me/stats${qs}`, {
       method: "GET",
       headers: { "X-Extension-Token": extensionToken },
     });
@@ -117,7 +118,7 @@ class CloudClient {
 
 /**
  * Fila offline persistente (usa globalState do VS Code ou storage em memória nos testes).
- * Garante que nenhum evento de compreensão ou evasão se perca se o aluno ficar sem internet.
+ * Suporta múltiplas salas conectadas sem misturar eventos entre turmas.
  */
 class OfflineSyncQueue {
   constructor(stateStore, storageKey = "rastroCognitivo.pendingCloudEvents") {
@@ -125,41 +126,60 @@ class OfflineSyncQueue {
     this.storageKey = storageKey;
   }
 
-  list() {
+  _allRaw() {
     const raw = this.stateStore.get(this.storageKey, []);
     return Array.isArray(raw) ? [...raw] : [];
   }
 
-  count() {
-    return this.list().length;
+  list(classId = null) {
+    const items = this._allRaw();
+    if (!classId) {
+      return items;
+    }
+    return items.filter((item) => !item._classId || item._classId === classId);
   }
 
-  async enqueue(event) {
+  count(classId = null) {
+    return this.list(classId).length;
+  }
+
+  async enqueue(event, classId = null) {
     assertSafeCloudEvent(event);
     const enriched = {
       client_event_id: event.client_event_id || generateClientEventId(),
       timestamp: event.timestamp || new Date().toISOString(),
       ...event,
     };
-    const items = this.list();
+    if (classId) {
+      enriched._classId = String(classId);
+    }
+    const items = this._allRaw();
     items.push(enriched);
     await this.stateStore.update(this.storageKey, items);
     return enriched;
   }
 
-  async flush(cloudClient, extensionToken) {
-    const items = this.list();
-    if (items.length === 0) {
-      return { flushed: 0, remaining: 0, skipped: false };
+  async flush(cloudClient, extensionToken, classId = null) {
+    const targetItems = this.list(classId);
+    if (targetItems.length === 0) {
+      return { flushed: 0, remaining: this.count(classId), skipped: false };
     }
     if (!extensionToken) {
-      return { flushed: 0, remaining: items.length, skipped: true };
+      return { flushed: 0, remaining: targetItems.length, skipped: true };
     }
-    const res = await cloudClient.sendEventsBatch(extensionToken, items);
-    await this.stateStore.update(this.storageKey, []);
+    // Remove metadado interno _classId antes do envio à API Cloud
+    const payload = targetItems.map((item) => {
+      const copy = { ...item };
+      delete copy._classId;
+      return copy;
+    });
+    const res = await cloudClient.sendEventsBatch(extensionToken, payload);
+    const flushedIds = new Set(targetItems.map((item) => item.client_event_id));
+    const remainingAll = this._allRaw().filter((item) => !flushedIds.has(item.client_event_id));
+    await this.stateStore.update(this.storageKey, remainingAll);
     return {
-      flushed: items.length,
-      remaining: 0,
+      flushed: targetItems.length,
+      remaining: this.count(classId),
       skipped: false,
       inserted: res.inserted || 0,
       duplicates_ignored: res.duplicates_ignored || 0,

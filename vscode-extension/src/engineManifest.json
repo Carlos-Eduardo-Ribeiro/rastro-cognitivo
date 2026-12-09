@@ -1,24 +1,24 @@
 {
-  "engineVersion": "2.0.0",
-  "releaseBaseUrl": "https://github.com/Carlos-Eduardo-Ribeiro/rastro-cognitivo/releases/download/v2.0.0",
+  "engineVersion": "2.1.0",
+  "releaseBaseUrl": "https://github.com/Carlos-Eduardo-Ribeiro/rastro-cognitivo/releases/download/v2.1.0",
   "assets": {
     "win32-x64": {
-      "filename": "rastro-engine-2.0.0-win32-x64.zip",
+      "filename": "rastro-engine-2.1.0-win32-x64.zip",
       "binaryRelPath": "rastro-engine/rastro-engine.exe",
       "sha256": ""
     },
     "linux-x64": {
-      "filename": "rastro-engine-2.0.0-linux-x64.tar.gz",
+      "filename": "rastro-engine-2.1.0-linux-x64.tar.gz",
       "binaryRelPath": "rastro-engine/rastro-engine",
       "sha256": ""
     },
     "darwin-arm64": {
-      "filename": "rastro-engine-2.0.0-darwin-arm64.tar.gz",
+      "filename": "rastro-engine-2.1.0-darwin-arm64.tar.gz",
       "binaryRelPath": "rastro-engine/rastro-engine",
       "sha256": ""
     },
     "darwin-x64": {
-      "filename": "rastro-engine-2.0.0-darwin-x64.tar.gz",
+      "filename": "rastro-engine-2.1.0-darwin-x64.tar.gz",
       "binaryRelPath": "rastro-engine/rastro-engine",
       "sha256": ""
     }

@@ -1,5 +1,14 @@
 # Changelog — Rastro Cognitivo (VS Code Extension)
 
+## [2.1.0] - 2026-12-09
+- **Multi-Salas Conectadas (Troca em 1 Clique):**
+  - O estudante agora pode permanecer conectado a várias turmas simultaneamente e alternar entre elas no painel lateral ou via Command Palette (`Rastro Cognitivo: Trocar Sala Ativa`) sem precisar digitar o código da turma novamente.
+  - Tokens (`context.secrets`) e fila offline ficam isolados por turma, garantindo que cada evento seja enviado para a sala correta.
+  - Opção para adicionar novas salas mantendo as existentes e desconectar salas individualmente.
+- **Histórico da Sala (Somente Leitura):**
+  - Novo painel de histórico exibindo justificativas aprovadas, barradas e evasões anteriores da sala ativa, com filtros rápidos (`Todos`, `Passar`, `Barrar`, `Evasão`).
+  - Garantia pedagógica estrita: o histórico é **somente leitura** e apenas o **alerta atual pendente** pode ser justificado.
+
 ## [2.0.0] - 2026-12-09
 - **Release Candidate para VS Code Marketplace (`ufrpe-taia`):**
   - Download automático do motor standalone `rastro-engine` (GitHub Releases) com validação obrigatória de integridade **SHA-256**, barra de progresso e `chmod 0755` em Linux/macOS — zero Python ou terminal para o aluno.

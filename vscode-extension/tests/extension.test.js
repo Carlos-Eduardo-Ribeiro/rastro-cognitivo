@@ -6,7 +6,7 @@ const { BackendClient } = require("../src/backendClient");
 const { CloudClient, OfflineSyncQueue, assertSafeCloudEvent } = require("../src/cloudClient");
 const { EngineManager, sha256Buffer } = require("../src/engineManager");
 const { buildVoiceWebviewHtml } = require("../src/webviewHtml");
-const { RastroCognitivoController, SECRET_TOKEN_KEY } = require("../extension");
+const { RastroCognitivoController, SECRET_TOKEN_KEY, tokenKeyForClass } = require("../extension");
 
 function createMockVscode({ infoMessageChoice = "Ignorar (Registrar Evasão)" } = {}) {
   const executedCommands = [];
@@ -479,4 +479,189 @@ test("BackendClient envia X-Local-Token quando configurado", async () => {
   );
   await client.health();
   assert.equal(capturedHeaders["X-Local-Token"], "meu-token-efemero");
+});
+
+test("Multi-salas: conecta 2 salas, alterna sem redigitar código, isola tokens/fila e desconecta uma sala", async () => {
+  const mockVscode = createMockVscode({ infoMessageChoice: "Gravar Explicação (Voz)" });
+  const enrollCalls = [];
+  const batchesByToken = [];
+
+  const mockCloudClient = {
+    async enroll(payload) {
+      enrollCalls.push(payload.joinCode);
+      if (payload.joinCode === "RC-SALA-A1") {
+        return {
+          enrollment_id: "enr-a",
+          student: { id: "stu-1", name: payload.name, email: payload.email },
+          class: { id: "cls-a", name: "Algoritmos 2026.2", discipline: "CC", join_code: "RC-SALA-A1" },
+          extension_token: "token-sala-A",
+        };
+      }
+      return {
+        enrollment_id: "enr-b",
+        student: { id: "stu-1", name: payload.name, email: payload.email },
+        class: { id: "cls-b", name: "Engenharia de Software", discipline: "ES", join_code: "RC-SALA-B2" },
+        extension_token: "token-sala-B",
+      };
+    },
+    async sendEventsBatch(token, events) {
+      batchesByToken.push({ token, events });
+      return { inserted: events.length, duplicates_ignored: 0 };
+    },
+    async getStudentStats(token, classId) {
+      return {
+        pass_rate: token === "token-sala-A" ? 0.9 : 0.5,
+        evasion_rate: 0.1,
+        total_alerts: 2,
+        average_scores: { overall: token === "token-sala-A" ? 91 : 60 },
+        timeline: [
+          {
+            timestamp: "2026-12-09T10:00:00Z",
+            event_type: "evaluated",
+            language: "python",
+            structural_category: classId === "cls-a" ? "pattern_singleton" : "new_class",
+            verdict: "Passar",
+            score_overall: 92,
+          },
+        ],
+      };
+    },
+  };
+
+  const mockLocalClient = {
+    async analyzeDiff() {
+      return {
+        is_vital_change: true,
+        language: "python",
+        primary_category: "new_class",
+        complexity_delta: 3,
+        ast_summary: "Class=OrderService",
+        ast_vocabulary: ["OrderService"],
+        reflective_question: "Explique OrderService.",
+      };
+    },
+    async recordEvasion() {
+      return { event_id: 99, status: "evasion_recorded" };
+    },
+  };
+
+  const controller = new RastroCognitivoController(mockVscode, mockLocalClient, {
+    cloudClient: mockCloudClient,
+  });
+  controller.initStatusBar({ subscriptions: [] });
+
+  // Conecta na Sala A e depois na Sala B
+  await controller.enrollInClassroom({
+    name: "Ana Silva",
+    email: "ana@ufrpe.br",
+    joinCode: "RC-SALA-A1",
+    tcleAccepted: true,
+  });
+  await controller.enrollInClassroom({
+    name: "Ana Silva",
+    email: "ana@ufrpe.br",
+    joinCode: "RC-SALA-B2",
+    tcleAccepted: true,
+  });
+
+  assert.equal(controller.getEnrollments().length, 2);
+  assert.equal(controller.getActiveClassId(), "cls-b");
+  assert.equal(await controller.secrets.get(tokenKeyForClass("cls-a")), "token-sala-A");
+  assert.equal(await controller.secrets.get(tokenKeyForClass("cls-b")), "token-sala-B");
+
+  // Troca para Sala A SEM chamar enroll novamente (sem pedir código!)
+  const enrollCountBeforeSwitch = enrollCalls.length;
+  await controller.switchActiveClassroom("cls-a");
+  assert.equal(enrollCalls.length, enrollCountBeforeSwitch);
+  assert.equal(controller.getActiveClassId(), "cls-a");
+  assert.equal(controller.getEnrollment().joinCode, "RC-SALA-A1");
+
+  // Evento gerado na Sala A deve usar token-sala-A e não vazar _classId
+  await controller.handleDocumentSaved({ fileName: "order.py", getText: () => "class OrderService:\n    pass" });
+  await controller.registerEvasion();
+  assert.equal(batchesByToken.length, 1);
+  assert.equal(batchesByToken[0].token, "token-sala-A");
+  assert.equal("_classId" in batchesByToken[0].events[0], false);
+
+  // Histórico da Sala A agora tem tanto a evasão local quanto o item vindo da nuvem (somente leitura)
+  const historyA = controller.getCombinedHistory("cls-a");
+  assert.equal(historyA.length, 2);
+  assert.equal(historyA.every((item) => item.read_only === true), true);
+
+  // Desconectar Sala A alterna automaticamente para Sala B
+  await controller.disconnectClassroom("cls-a");
+  assert.equal(controller.getEnrollments().length, 1);
+  assert.equal(controller.getActiveClassId(), "cls-b");
+});
+
+test("Histórico na Webview é estritamente somente leitura e apenas o alerta atual pode ser justificado", async () => {
+  const htmlWithHistory = buildVoiceWebviewHtml({
+    enrollment: {
+      classId: "cls-a",
+      studentName: "Ana Silva",
+      studentEmail: "ana@ufrpe.br",
+      className: "Algoritmos 2026.2",
+      joinCode: "RC-SALA-A1",
+    },
+    enrollments: [
+      {
+        classId: "cls-a",
+        studentName: "Ana Silva",
+        studentEmail: "ana@ufrpe.br",
+        className: "Algoritmos 2026.2",
+        joinCode: "RC-SALA-A1",
+      },
+      {
+        classId: "cls-b",
+        studentName: "Ana Silva",
+        studentEmail: "ana@ufrpe.br",
+        className: "Engenharia de Software",
+        joinCode: "RC-SALA-B2",
+      },
+    ],
+    activeClassId: "cls-a",
+    pendingAlert: null,
+    historyItems: [
+      {
+        id: "h1",
+        timestamp: "2026-12-09T14:20:00Z",
+        event_type: "evaluated",
+        language: "python",
+        structural_category: "pattern_singleton",
+        verdict: "Passar",
+        score_overall: 94,
+        feedback: "Boa explicação causal.",
+      },
+      {
+        id: "h2",
+        timestamp: "2026-12-09T14:10:00Z",
+        event_type: "evasion",
+        language: "python",
+        structural_category: "new_class",
+        verdict: "Evasao",
+        score_overall: 0,
+        feedback: "Alerta ignorado (evasão registrada).",
+      },
+    ],
+  });
+
+  // Seletor de múltiplas salas presente
+  assert.match(htmlWithHistory, /selActiveClass/);
+  assert.match(htmlWithHistory, /RC-SALA-A1/);
+  assert.match(htmlWithHistory, /RC-SALA-B2/);
+  // Seção de histórico somente leitura com itens e sem botões de justificar no histórico
+  assert.match(htmlWithHistory, /Somente Leitura/);
+  assert.match(htmlWithHistory, /Apenas o <strong>alerta atual<\/strong> acima pode ser justificado/);
+  assert.match(htmlWithHistory, /94\/100/);
+  assert.match(htmlWithHistory, /0\/100/);
+  assert.match(htmlWithHistory, /data-readonly="true"/);
+  // Sem alerta atual pendente, botões de gravação/texto/evasão ficam desabilitados
+  assert.match(htmlWithHistory, /id="btnRecord"[^>]*disabled/);
+  assert.match(htmlWithHistory, /id="btnSendText"[^>]*disabled/);
+  assert.match(htmlWithHistory, /id="btnIgnore"[^>]*disabled/);
+
+  // Controlador recusa justificar quando não existe alerta atual (pendingAlert == null)
+  const controller = new RastroCognitivoController(createMockVscode());
+  await assert.rejects(() => controller.submitJustificationInBackground({ text: "Tentativa antiga" }), /pendente/);
+  await assert.rejects(() => controller.startNativeRecording(), /pendente/);
 });
